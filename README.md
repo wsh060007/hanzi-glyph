@@ -1,32 +1,46 @@
-# 汉字字模库（活字印刷式）
+# hanzi-glyph — 汉字字模库（活字印刷式）
 
-把 97687 个汉字做成可复用的字形字模，让 AI 在图片里「排字」而不是「画字」，彻底避开 AI 画中文乱码的问题。
+**Put real Chinese characters into images.** Instead of letting an image model
+paint (and garble) Chinese text, every character is taken from a 97,687-glyph
+bitmap atlas and stamped where the layout says.
 
-## 目录
+用于解决 AI 绘图 / 视频里中文字乱码的老问题：字形不从模型生成，从字模库取。
+
+## What's inside
 
 ```
-SKILL.md                     技能说明（Operit skill）
-scripts/hanzi_render.py      读取器（PIL）
-data/汉字字模库_全库.zip       96 页字模 + 索引 + 码表 + 生成器
-plugin/hanzi_glyph_control.js Operit 控制插件（自动加载规则）
+SKILL.md                    skill spec (English, trigger-based description)
+scripts/hanzi_render.py     renderer — reads the atlas straight from the zip
+data/汉字字模库_全库.zip      96 atlas pages + index + CSV map + generator
+references/coverage.md      block-by-block coverage, glyph code, geometry
+examples/sign_card.py       minimal runnable example
+preview.png                 example output
+requirements.txt            Pillow, numpy
+LICENSE                     MIT (code)
+LICENSE-FONTS.md            SIL OFL 1.1 attribution for the source fonts
 ```
 
-## 是什么
-
-- 每个汉字一块 128×128 的 1-bit 字模，放进 96 张 4096×4096 的图集里
-- 字模码 `H` + 6 位序号，可按 `page = id // 1024` 等公式直接定位
-- 覆盖 Unicode 全部 CJK 区块：基本区 + 扩展 A~I，共 97687 字
-
-## 怎么用
+## Usage
 
 ```python
-import sys
-sys.path.insert(0, "scripts")
 from hanzi_render import glyph, text_mask, render_text, put_text
 
-put_text(img, "老张烧烤", 400, 120, 56, (255, 244, 210), glow=(226, 78, 50))
+put_text(img, "老张烧烤", cx=450, cy=140, size=76,
+         color=(255, 244, 210), glow=(226, 80, 52))
 ```
 
-## 生成器
+`glyph(ch, size)` · `text_mask(text, size)` · `render_text(text, size)` ·
+`put_text(img, text, cx, cy, size, color, glow=...)`
 
-`data/汉字字模库_全库.zip` 里的 `build_hanziku_full.py` 可换字体、字号重新生成（约 3 分钟）。
+## Coverage
+
+Unicode CJK: Basic 20,992 + Ext A 6,592 + B 42,720 + C 4,160 + D 223 + E 5,774
++ F 7,473 + I 622 + G 4,939 + H 4,192 = **97,687** characters (25 ultra-rare code
+points have no glyph in the source fonts).
+
+Punctuation, digits and Latin letters are not in the atlas — they are skipped.
+
+## Data & licence
+
+Atlas rendered from Source Han Sans and Plangothic (both SIL OFL 1.1).
+Code MIT. The atlas is shipped as rendered bitmaps, not as font files.

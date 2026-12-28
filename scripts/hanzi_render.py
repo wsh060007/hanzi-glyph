@@ -1,32 +1,51 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-汉字字模库 · 读取器（从 zip 直接读，不解压）
-仓库：https://github.com/wsh060007/hanzi-glyph
-用法：
+Hanzi glyph renderer — reads glyph atlas straight from the zip (no extraction).
+
     from hanzi_render import glyph, text_mask, render_text, put_text
+
+Data: data/汉字字模库_全库.zip (inside this skill) or $HANZI_ZIP.
 """
+import glob
 import io
 import json
 import os
 import zipfile
+
 from PIL import Image
 
 CELL = 128
 COLS = 32
 ROWS = 32
 PER = COLS * ROWS
-
 _PREFIX = "汉字字模库_全库/"
 
-_candidates = [
-    os.environ.get("HANZI_ZIP", ""),
-    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "汉字字模库_全库.zip"),
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "汉字字模库_全库.zip"),
-    "/sdcard/Download/汉字字模库_全库.zip",
-]
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_SKILL = os.path.dirname(_HERE)
 
-ZIP = next((p for p in _candidates if p and os.path.exists(p)), "/sdcard/Download/汉字字模库_全库.zip")
+
+def _candidates():
+    yield os.environ.get("HANZI_ZIP", "")
+    for d in (os.path.join(_SKILL, "data"), _HERE, os.getcwd(),
+              os.path.join(os.path.expanduser("~"), ".hanzi-glyph"),
+              "/sdcard/Download"):
+        if not d:
+            continue
+        yield os.path.join(d, "汉字字模库_全库.zip")
+        for p in sorted(glob.glob(os.path.join(d, "*.zip"))):
+            yield p
+    yield "/sdcard/Download/汉字字模库_全库.zip"
+
+
+def find_zip():
+    for p in _candidates():
+        if p and os.path.isfile(p):
+            return p
+    return "/sdcard/Download/汉字字模库_全库.zip"
+
+
+ZIP = find_zip()
 
 _conf = None
 _pages = {}
@@ -36,23 +55,28 @@ def _load():
     global _conf
     if _conf is None:
         z = zipfile.ZipFile(ZIP)
-        raw = z.read(_PREFIX + "hanziku_index.json")
-        _conf = (z, json.loads(raw.decode("utf-8"))["ids"])
+        names = z.namelist()
+        idx_name = next((n for n in names if n.endswith("hanziku_index.json")), None)
+        if idx_name is None:
+            raise ValueError("hanziku_index.json not found in " + ZIP)
+        prefix = idx_name[: -len("hanziku_index.json")]
+        raw = z.read(idx_name)
+        _conf = (z, json.loads(raw.decode("utf-8"))["ids"], prefix)
     return _conf
 
 
 def page(p):
-    """取第 p 页（4096x4096 灰度图），带缓存"""
+    """Load atlas page p (4096×4096, mode L) — cached."""
     if p not in _pages:
-        z, _ = _load()
-        bio = io.BytesIO(z.read(_PREFIX + "page_%03d.png" % p))
+        z, _, prefix = _load()
+        bio = io.BytesIO(z.read(prefix + "page_%03d.png" % p))
         _pages[p] = Image.open(bio).convert("L")
     return _pages[p]
 
 
 def glyph(ch, size=128):
-    """取单字字模。返回 size x size 灰度图（字处为 255）；无此字返回 None"""
-    _, ids = _load()
+    """One character -> L-mode image (ink = 255), or None if not in the atlas."""
+    _, ids, _ = _load()
     v = ids.get(ch)
     if v is None:
         return None
@@ -66,7 +90,7 @@ def glyph(ch, size=128):
 
 
 def text_mask(text, size, spacing=2):
-    """一行字的蒙版（L 模式，字=255）。宽 = len(text)*(size+spacing)"""
+    """One line -> L mask (ink = 255). Width = len(text)*(size+spacing)."""
     w = len(text) * (size + spacing)
     m = Image.new("L", (w, size), 0)
     x = 0
@@ -79,11 +103,11 @@ def text_mask(text, size, spacing=2):
 
 
 def render_text(text, size=96, gap=4, fg=0, bg=255, wrap=18):
-    """整段文字排成一张 L 模式图"""
+    """Whole paragraph -> one L-mode image with automatic wrapping."""
     lines = [text[i:i + wrap] for i in range(0, len(text), wrap)] or [""]
-    W = wrap * (size + gap)
-    H = len(lines) * (size + gap) + gap
-    canvas = Image.new("L", (W, H), bg)
+    w = wrap * (size + gap)
+    h = len(lines) * (size + gap) + gap
+    canvas = Image.new("L", (w, h), bg)
     for li, line in enumerate(lines):
         x = gap
         for ch in line:
@@ -94,8 +118,9 @@ def render_text(text, size=96, gap=4, fg=0, bg=255, wrap=18):
     return canvas
 
 
-def put_text(img, text, cx, cy, size, color=(0, 0, 0), spacing=2, glow=None, glow_r=8):
-    """把一行字居中贴到已有 RGB 图上。glow 给颜色就先铺一层模糊光晕"""
+def put_text(img, text, cx, cy, size, color=(0, 0, 0), spacing=2,
+             glow=None, glow_r=8):
+    """Draw one line centred at (cx, cy) on an RGB image. Returns its box."""
     m = text_mask(text, size, spacing)
     bw, bh = m.size
     x = int(cx - bw / 2)
@@ -109,6 +134,6 @@ def put_text(img, text, cx, cy, size, color=(0, 0, 0), spacing=2, glow=None, glo
 
 
 if __name__ == "__main__":
-    im = render_text("汉字字模库", 96)
-    im.save("/sdcard/Download/hanzi_selftest.png")
-    print("selftest ok", im.size)
+    print("atlas:", ZIP)
+    render_text("汉字字模库", 96).save("hanzi_selftest.png")
+    print("selftest ok")

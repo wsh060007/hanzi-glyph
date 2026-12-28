@@ -1,102 +1,88 @@
 ---
 name: hanzi-glyph
-description: 汉字字模库（活字印刷式）——把 97687 个汉字做成可复用的字形字模，需要生成带中文文字的图片（招牌、海报、封面、配图、卡片、水印）时，用本技能取字模贴字，避免 AI 把汉字画成乱码。覆盖 Unicode 全部 CJK 区块（基本区 + 扩展 A~I）。
+description: Typeset real Chinese characters into images from a 97,687-glyph bitmap atlas instead of letting an image model draw them. Use when the user asks to put Chinese text onto a picture, make a Chinese signboard, poster, cover, banner, label, price tag or watermark with Chinese characters, render/typeset Chinese text into an image, or fix garbled "fake" Chinese characters produced by an image generator (Nano Banana, GPT-Image, Stable Diffusion, Midjourney, video generators). Covers all Unicode CJK blocks (Basic + Ext A–I).
 license: MIT
 ---
 
-# 汉字字模库 · 活字印刷式
+# Hanzi Glyph Library (movable-type for AI images)
 
-## 什么时候用
+Image models cannot write Chinese. They have no glyph concept — they only paint
+pixels that look like a character, so signs turn into gibberish.
+This skill removes glyph generation from the equation: take each character from a
+pre-rendered 128×128 bitmap atlas, place it where the layout says, colour it.
 
-- 要在图片里画汉字（招牌、海报、封面、灯箱、示意图、水印、标语……）
-- 只要涉及「图片里的中文必须是正确的字」，就走本技能，别让绘图模型自由发挥
+**Rule of thumb: the model decides which character, where, how big, what colour.
+The atlas decides the shape.**
 
-**核心原则**：字形不从模型生成，从字模库取。模型只决定「哪个字、放哪儿、多大、什么颜色」。
-
-## 仓库文件
-
-| 路径 | 说明 |
-|---|---|
-| `SKILL.md` | 本文件 |
-| `scripts/hanzi_render.py` | 读取器（PIL） |
-| `data/汉字字模库_全库.zip` | 字模数据：96 页 PNG + 索引 + 码表 + 生成脚本（28.8 MB） |
-
-## 数据在哪（脚本会自动找）
-
-按顺序找，找到就用：
-1. 环境变量 `HANZI_ZIP`
-2. `<技能目录>/data/汉字字模库_全库.zip`
-3. `/sdcard/Download/汉字字模库_全库.zip`
-
-**注意**：安卓的 Python 终端看不到应用内部目录（`/operitapp/...`）。如果 zip 在技能目录里但终端读不到，
-先用文件工具把它复制到 `/sdcard/Download/汉字字模库_全库.zip` 再跑脚本。
-
-zip 内结构：`汉字字模库_全库/page_000.png … page_095.png`（每页 32×32＝1024 格，单字 128×128 1-bit）、
-`hanziku_index.json`（字 → 序号）、`hanziku_码表.csv`（字、码位、字模码、页、列、行、区块）、
-`build_hanziku_full.py`（生成器）。
-
-## 覆盖面
-
-Unicode 全部 CJK 汉字区块共 **97687 字**：基本区 20992、扩展 A 6592、扩展 B 42720、扩展 C 4160、
-扩展 D 223、扩展 E 5774、扩展 F 7473、扩展 I 622、扩展 G 4939、扩展 H 4192。
-字体：基本区/扩展 A 用思源黑体，其余用遍黑体 P1/P2（黑体印刷体）。
-缺 25 个超生僻字（扩展D 1、E 2、F 15、I 2、G 5），字体本身没有字形。
-标点、数字、拉丁字母不在库内（`glyph()` 返回 `None`，自动跳过）。
-
-## 接口
+## Quick start
 
 ```python
 import sys
-sys.path.insert(0, "<技能目录>/scripts")
+sys.path.insert(0, "<skill>/scripts")
 from hanzi_render import glyph, text_mask, render_text, put_text
 
-g  = glyph("活", 96)                  # 单字字模，96x96 灰度（字为255）
-m  = text_mask("小吃街", 64, 2)        # 一行字蒙版
-im = render_text("活字印刷", 96)        # 整段排图，自动换行
-put_text(pil_img, "老张烧烤", cx, cy, 52, (255,244,210), glow=(255,176,56))
+put_text(img, "老张烧烤", cx=400, cy=120, size=56,
+         color=(255, 244, 210), glow=(226, 78, 50))
 ```
 
-- `glyph(ch, size=128)`：单字字模，无此字返回 `None`
-- `text_mask(text, size, spacing=2)`：一行字的蒙版，宽 = `len(text)*(size+spacing)`
-- `render_text(text, size=96, gap=4, fg=0, bg=255, wrap=18)`：整段排成 L 图
-- `put_text(img, text, cx, cy, size, color, spacing=2, glow=None, glow_r=8)`：居中贴到已有 RGB 图
+`img` is any PIL `RGB` image. That is the whole integration.
 
-### 上色 / 光晕
+## Steps
 
-字模是 1-bit 蒙版，颜色随便给。要灯箱感就先贴模糊蒙版做光晕，再贴实心字（`put_text` 的 `glow` 参数已内置）。
+1. Decide the wording and the layout box (width × height) for each line.
+2. Pick `size = min(max_size, (box_width - padding) // len(text))`.
+3. Check the text is covered (see "Coverage"); punctuation, digits and Latin
+   letters are NOT in the atlas and are skipped silently.
+4. Draw with `put_text` (centred) or `text_mask` (when you need your own layout).
+5. Verify: open the output image and read the characters — they must be exact.
 
-### 透视 / 倾斜
+## API
 
-先按正向把招牌和字做好，再整张做透视变换贴上（`Image.transform(Image.PERSPECTIVE, coeffs)`，或 numpy 解 8 参数单应矩阵采样）。不要直接把字斜着贴。
+| call | purpose |
+|---|---|
+| `glyph(ch, size=128)` | one character → `L`-mode image, ink = 255, `None` if missing |
+| `text_mask(text, size, spacing=2)` | one line → `L` mask, width `len(text)*(size+spacing)` |
+| `render_text(text, size=96, gap=4, fg=0, bg=255, wrap=18)` | whole paragraph → `L` image |
+| `put_text(img, text, cx, cy, size, color, spacing=2, glow=None, glow_r=8)` | paste one line centred onto an RGB image |
 
-### 字号
+Masks are pure black/white; any RGB colour works, glow is a blurred copy of the
+mask drawn behind the solid text.
 
-`size = min(上限, (可用宽 - 边距) / 字数)`，避免超框。
+## Output format
 
-## 字模码与地址
+Deliver the finished image file (PNG). If several signs were drawn, list each
+text string used and where it sits, so the user can check them at a glance.
 
-每个字有唯一序号 id（0…97686），字模码 `H` + 6 位（如 `H000123`）。
+## Coverage & data
 
-```
-page = id // 1024
-cell = id % 1024
-col  = cell % 32
-row  = cell // 32
-像素框 = (col*128, row*128, col*128+128, row*128+128)
-```
+97,687 characters = Unicode CJK Basic 20992 + Ext A 6592 + B 42720 + C 4160 +
+D 223 + E 5774 + F 7473 + I 622 + G 4939 + H 4192. 25 ultra-rare code points
+are missing (their source fonts have no glyph). Details:
+`references/coverage.md`.
 
-序号按区块顺序连续编排：基本区 → A → B → C → D → E → F → I → G → H。同字地址永久不变。
+Data lives in `data/汉字字模库_全库.zip` (28.8 MB, 96 pages of 4096×4096 1-bit
+PNG + `hanziku_index.json`). The renderer reads straight from the zip — never
+unzip it.
 
-## 活字调用协议（与绘图模型协作）
+## Rules
 
-模型不要写像素，只报 `{"slot":"H000123","box":[x,y,w,h]}`；渲染器按 slot 取字模 → 缩放到框 → 贴上；颜色由渲染器给。字形准确这件事完全脱离生成环节。
+- Never let an image model "write" the Chinese text; draw it with this library.
+- Keep it offline: the library never touches the network.
+- For a tilted / perspective sign, first build the flat sign image (background +
+  text) and warp the whole thing (`Image.transform(Image.PERSPECTIVE, coeffs)`
+  or a numpy homography). Do not skew the text alone.
+- Fonts inside the atlas: Source Han Sans (Basic + Ext A) and Plangothic (rest).
+  Both SIL OFL 1.1 — see `LICENSE-FONTS.md`. Do not resell the atlas as a font.
+- If `glyph()` returns `None` for a needed character, say so instead of guessing
+  a lookalike.
 
-## 性能提示
+## Requirements
 
-- 每页 4096×4096，按需懒加载并缓存；一次取大批字别逐张缩放
-- 遇到 `glyph()` 返回 `None` 优雅跳过，不要中断
-- 找不到 zip 时：`FileNotFoundError` → 按上面「数据在哪」的顺序补到对应位置，或设 `HANZI_ZIP`
+Python 3.9+, `pip install -r requirements.txt` (Pillow, numpy).
 
-## 想扩展
+## Troubleshooting
 
-zip 里的 `build_hanziku_full.py` 顶部有 `FONTS`（换字体：`SourceHanSerifCN-Regular.otf` 即宋体风格）与 `CELL`（128/64/256）。改完重跑约 3 分钟。
+- `FileNotFoundError` for the zip → put `汉字字模库_全库.zip` into `data/`, or set
+  the env var `HANZI_ZIP` to its path.
+- Very large batch → load a page once (`page(n)`) and crop cells instead of
+  calling `glyph()` thousands of times.
