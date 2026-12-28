@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 汉字字模库 · 读取器（从 zip 直接读，不解压）
+仓库：https://github.com/wsh060007/hanzi-glyph
 用法：
     from hanzi_render import glyph, text_mask, render_text, put_text
 """
@@ -11,12 +12,21 @@ import os
 import zipfile
 from PIL import Image
 
-ZIP = os.environ.get("HANZI_ZIP", "/sdcard/Download/汉字字模库_全库.zip")
-PREFIX = "汉字字模库_全库/"
 CELL = 128
 COLS = 32
 ROWS = 32
 PER = COLS * ROWS
+
+_PREFIX = "汉字字模库_全库/"
+
+_candidates = [
+    os.environ.get("HANZI_ZIP", ""),
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "汉字字模库_全库.zip"),
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "汉字字模库_全库.zip"),
+    "/sdcard/Download/汉字字模库_全库.zip",
+]
+
+ZIP = next((p for p in _candidates if p and os.path.exists(p)), "/sdcard/Download/汉字字模库_全库.zip")
 
 _conf = None
 _pages = {}
@@ -26,7 +36,7 @@ def _load():
     global _conf
     if _conf is None:
         z = zipfile.ZipFile(ZIP)
-        raw = z.read(PREFIX + "hanziku_index.json")
+        raw = z.read(_PREFIX + "hanziku_index.json")
         _conf = (z, json.loads(raw.decode("utf-8"))["ids"])
     return _conf
 
@@ -35,13 +45,13 @@ def page(p):
     """取第 p 页（4096x4096 灰度图），带缓存"""
     if p not in _pages:
         z, _ = _load()
-        bio = io.BytesIO(z.read(PREFIX + "page_%03d.png" % p))
+        bio = io.BytesIO(z.read(_PREFIX + "page_%03d.png" % p))
         _pages[p] = Image.open(bio).convert("L")
     return _pages[p]
 
 
 def glyph(ch, size=128):
-    """取单字字模。返回 size x size 的灰度图（字为255），无此字返回 None"""
+    """取单字字模。返回 size x size 灰度图（字处为 255）；无此字返回 None"""
     _, ids = _load()
     v = ids.get(ch)
     if v is None:
@@ -85,7 +95,7 @@ def render_text(text, size=96, gap=4, fg=0, bg=255, wrap=18):
 
 
 def put_text(img, text, cx, cy, size, color=(0, 0, 0), spacing=2, glow=None, glow_r=8):
-    """把一行字居中贴到已有 RGB 图上。glow 给颜色就会先铺一层模糊光晕"""
+    """把一行字居中贴到已有 RGB 图上。glow 给颜色就先铺一层模糊光晕"""
     m = text_mask(text, size, spacing)
     bw, bh = m.size
     x = int(cx - bw / 2)
