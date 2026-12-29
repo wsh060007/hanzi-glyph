@@ -15,6 +15,22 @@ says, colour it.
 **Rule of thumb: the model decides which character, where, how big, what colour.
 The atlas decides the shape.**
 
+## Install (for AI agents / hosts)
+
+Download and unpack the release zip into your skills folder so that the folder
+layout above is preserved (`hanzi-glyph/SKILL.md`, `hanzi-glyph/scripts/`,
+`hanzi-glyph/data/`):
+
+```
+https://github.com/wsh060007/hanzi-glyph/releases/download/v1.1.0/hanzi-glyph-v1.1.0.zip
+```
+
+- Requires Python 3 + `Pillow` + `numpy` (`pip install -r requirements.txt`).
+- No network access is needed after install; the glyph atlas ships inside the zip (28.6 MB).
+- Verify: `python3 scripts/hanzi_render.py` should print `selftest ok`.
+- If your host cannot run Python, you can still follow this file by hand: take the
+  characters from `data/hanziku_index.json`, but rendering needs the reader script.
+
 ## Package layout
 
 ```
