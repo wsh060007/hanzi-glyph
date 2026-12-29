@@ -1,28 +1,50 @@
 ---
 name: hanzi-glyph
-description: Typeset real Chinese characters into images from a 97,687-glyph bitmap atlas instead of letting an image model draw them. Use when the user asks to put Chinese text onto a picture, make a Chinese signboard, poster, cover, banner, label, price tag or watermark with Chinese characters, render/typeset Chinese text into an image, or fix garbled "fake" Chinese characters produced by an image generator (Nano Banana, GPT-Image, Stable Diffusion, Midjourney, video generators). Covers all Unicode CJK blocks (Basic + Ext A–I).
+description: Typeset real characters into images from a 99,019-glyph bitmap atlas instead of letting an image model draw them — all Unicode CJK blocks (Basic + Ext A–I), ASCII letters and digits, Chinese & English punctuation, full-width forms, arrows, math, box-drawing and geometric symbols. Use when the user asks to put Chinese/English text onto a picture, make a signboard, poster, cover, banner, label, price tag or watermark, render typeset text into an image, or fix garbled "fake" text produced by an image generator (Nano Banana, GPT-Image, Stable Diffusion, Midjourney, video generators).
 license: MIT
 ---
 
-# Hanzi Glyph Library (movable-type for AI images)
+# Hanzi Glyph Library (movable type for AI images)
 
-Image models cannot write Chinese. They have no glyph concept — they only paint
-pixels that look like a character, so signs turn into gibberish.
-This skill removes glyph generation from the equation: take each character from a
-pre-rendered 128×128 bitmap atlas, place it where the layout says, colour it.
+Image models cannot write Chinese or small Latin text properly — they have no
+glyph concept, they only paint pixels that look like a character, so signs turn
+into gibberish. This skill removes glyph generation from the equation: take each
+character from a pre-rendered 128×128 bitmap atlas, place it where the layout
+says, colour it.
 
 **Rule of thumb: the model decides which character, where, how big, what colour.
 The atlas decides the shape.**
+
+## Package layout
+
+```
+hanzi-glyph/
+├── SKILL.md                     ← this file
+├── README.md
+├── LICENSE-FONTS.md             ← font licence notice (Source Han Sans / Plangothic, SIL OFL 1.1)
+├── references/coverage.md       ← full block list and glyph-count table
+├── scripts/
+│   ├── hanzi_render.py          ← reader: glyph / text_mask / render_text / put_text / measure
+│   └── text_overlay.py          ← batch typesetter (JSON list → pasted text)
+├── data/
+│   ├── 汉字字模库_全库.zip        ← atlas pages + index + code table (99,019 glyphs / 97 pages)
+│   └── advances.json            ← proportional advance widths (1/1000 em)
+├── examples/sign_card.py
+├── plugin/hanzi_glyph_control.js
+└── requirements.txt             ← Pillow, numpy
+```
+
+All paths are resolved **relative to the skill folder** (`__file__`), no absolute
+paths anywhere. Override with env vars `HANZI_ZIP` / `HANZI_ADV` if needed.
 
 ## Quick start
 
 ```python
 import sys
 sys.path.insert(0, "<skill>/scripts")
-from hanzi_render import glyph, text_mask, render_text, put_text
+from hanzi_render import glyph, text_mask, render_text, put_text, measure
 
-put_text(img, "老张烧烤", cx=400, cy=120, size=56,
-         color=(255, 244, 210), glow=(226, 78, 50))
+put_text(img, "老张烧烤 ¥12/串！", 400, 120, 56, (255, 244, 210), glow=(226, 78, 50))
 ```
 
 `img` is any PIL `RGB` image. That is the whole integration.
@@ -30,10 +52,11 @@ put_text(img, "老张烧烤", cx=400, cy=120, size=56,
 ## Steps
 
 1. Decide the wording and the layout box (width × height) for each line.
-2. Pick `size = min(max_size, (box_width - padding) // len(text))`.
-3. Check the text is covered (see "Coverage"); punctuation, digits and Latin
-   letters are NOT in the atlas and are skipped silently.
-4. Draw with `put_text` (centred) or `text_mask` (when you need your own layout).
+2. Pick a size: `w = measure(text, 100)` then `size = min(max_size, box_w * 100 / w)`.
+3. Chinese, English letters, digits and punctuation are **all** in the atlas —
+   no need to leave gaps for them any more.
+4. Draw with `put_text` (centred), `text_mask` (own layout) or `text_overlay.py`
+   (batch, from a JSON list).
 5. Verify: open the output image and read the characters — they must be exact.
 
 ## API
@@ -41,12 +64,28 @@ put_text(img, "老张烧烤", cx=400, cy=120, size=56,
 | call | purpose |
 |---|---|
 | `glyph(ch, size=128)` | one character → `L`-mode image, ink = 255, `None` if missing |
-| `text_mask(text, size, spacing=2)` | one line → `L` mask, width `len(text)*(size+spacing)` |
+| `text_mask(text, size, spacing=0)` | one line → `L` mask, proportional width ≈ `measure()` |
+| `measure(text, size, spacing=0)` | width of that line in pixels |
+| `advance(ch, size)` | advance width of one character (reads `data/advances.json`) |
 | `render_text(text, size=96, gap=4, fg=0, bg=255, wrap=18)` | whole paragraph → `L` image |
 | `put_text(img, text, cx, cy, size, color, spacing=2, glow=None, glow_r=8)` | paste one line centred onto an RGB image |
 
 Masks are pure black/white; any RGB colour works, glow is a blurred copy of the
 mask drawn behind the solid text.
+
+### Batch typesetting (`scripts/text_overlay.py`)
+
+```bash
+python3 scripts/text_overlay.py base.png items.json out.png
+```
+
+```json
+[{"text": "老字号牛肉面", "box": [190, 120, 820, 150],
+  "color": "#FFE9A8", "stroke": "#2A1206", "stroke_w": 2, "bold": 1}]
+```
+
+Fields: `text`, `box` ([x,y,w,h]), `color`, `stroke`, `stroke_w`, `bold`,
+`rotate`, `quad` (4-point perspective), `shadow`.
 
 ## Output format
 
@@ -55,34 +94,57 @@ text string used and where it sits, so the user can check them at a glance.
 
 ## Coverage & data
 
-97,687 characters = Unicode CJK Basic 20992 + Ext A 6592 + B 42720 + C 4160 +
-D 223 + E 5774 + F 7473 + I 622 + G 4939 + H 4192. 25 ultra-rare code points
-are missing (their source fonts have no glyph). Details:
-`references/coverage.md`.
+**99,019 glyphs, 97 pages** (32×32 = 1024 cells per page, 128×128 px, 1-bit):
 
-Data lives in `data/汉字字模库_全库.zip` (28.8 MB, 96 pages of 4096×4096 1-bit
-PNG + `hanziku_index.json`). The renderer reads straight from the zip — never
-unzip it.
+- **Hanzi 97,687** — Unicode CJK Basic 20992 + Ext A 6592 + B 42720 + C 4160 +
+  D 223 + E 5774 + F 7473 + I 622 + G 4939 + H 4192. 25 ultra-rare code points
+  are missing (their source fonts have no glyph).
+- **Symbols / ASCII 1,332** (ids 97687 onward) — ASCII printable 95, Latin-1
+  supplement 96, Latin Ext A/B 53, Greek 49, Cyrillic 66, general punctuation
+  34, number forms 24, arrows 25, letterlike/units 16, math operators 75, misc
+  technical 27, box drawing 128, geometric shapes 40, misc symbols 50,
+  dingbats 38, enclosed alphanumerics 160, vertical forms 10, CJK punctuation
+  64, CJK compatibility forms 32, half-width forms 26, full-width forms 224.
 
-## Rules
+Fonts: **Source Han Sans CN Regular** (SIL OFL 1.1) for CJK Basic + Ext A and
+all ASCII/symbol blocks; **Plangothic P1/P2** (SIL OFL 1.1) for Ext B–I.
+See `LICENSE-FONTS.md` for the licence notice and `references/coverage.md` for
+the per-block table.
 
-- Never let an image model "write" the Chinese text; draw it with this library.
-- Keep it offline: the library never touches the network.
-- For a tilted / perspective sign, first build the flat sign image (background +
-  text) and warp the whole thing (`Image.transform(Image.PERSPECTIVE, coeffs)`
-  or a numpy homography). Do not skew the text alone.
-- Fonts inside the atlas: Source Han Sans (Basic + Ext A) and Plangothic (rest).
-  Both SIL OFL 1.1 — see `LICENSE-FONTS.md`. Do not resell the atlas as a font.
-- If `glyph()` returns `None` for a needed character, say so instead of guessing
-  a lookalike.
+## Glyph code and address
 
-## Requirements
+Every character has a fixed id (0…99018); glyph code = `H` + 6 digits, e.g.
+`H000123`.
 
-Python 3.9+, `pip install -r requirements.txt` (Pillow, numpy).
+```
+page = id // 1024
+cell = id % 1024
+col  = cell % 32
+row  = cell // 32
+pixel box = (col*128, row*128, col*128+128, row*128+128)
+```
+
+Ids are assigned in block order: Basic → A → B → C → D → E → F → I → G → H →
+ASCII/symbols (97687 onward). The same character always keeps the same address.
+
+## Model protocol (working with an image model)
+
+The model never writes pixels. It only reports
+`{"slot": "H000123", "box": [x, y, w, h]}`; the renderer looks up the glyph,
+scales it to the box and pastes it, colour supplied by the renderer. Glyph
+accuracy is therefore completely outside the generation step.
+
+## Performance tips
+
+- Each page is 4096×4096, lazily loaded and cached; watch memory when many pages are touched
+- For thousands of glyphs, crop whole blocks with `page()` first and scale once at the end
+- Missing character: `glyph()` returns `None` — skip silently, never raise
 
 ## Troubleshooting
 
-- `FileNotFoundError` for the zip → put `汉字字模库_全库.zip` into `data/`, or set
-  the env var `HANZI_ZIP` to its path.
-- Very large batch → load a page once (`page(n)`) and crop cells instead of
-  calling `glyph()` thousands of times.
+- `FileNotFoundError ... data/汉字字模库_全库.zip`: make sure the package is fully
+  extracted with `data/` and `scripts/` side by side, or set `HANZI_ZIP`
+- Wrong letter spacing: check `data/advances.json` exists (without it spacing falls
+  back to full-width)
+- Rebuild / change font style: see `references/coverage.md` (Rebuilding section)
+- Font licence: see `LICENSE-FONTS.md`
