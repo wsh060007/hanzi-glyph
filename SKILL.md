@@ -6,6 +6,48 @@ license: MIT
 
 # Hanzi Glyph Library (movable type for AI images)
 
+## Hard rules (MUST follow whenever the output image contains text)
+
+1. **Never let the image model draw characters.** Prompt the generator with
+   empty signs / blank boards ("no text, no letters, no watermark"). Every
+   visible string is typeset afterwards from the atlas.
+2. **Cover ALL text, not just the big sign.** Signboards, menu boards, price
+   tags, packaging, posters, phone screens, road signs, banners — including
+   small and far-away background signs. A tiny background sign is still text:
+   it must be atlas glyphs, not model-painted squiggles.
+3. **After generating, scan the image** (zoom into every sign) and list every
+   text element. Any text not produced by this atlas is a defect — wipe that
+   area and re-typeset it.
+4. Correct order only:
+   (a) scene prompt with blank signs -> (b) image -> (c) JSON list of
+   {text, box} -> (d) `scripts/text_overlay.py` -> (e) final image.
+
+### Prompt template for the image model
+
+```
+<scene description>. All signs, signboards, banners, menus and labels are
+BLANK — no text, no letters, no logos with writing, no watermark. Leave clean
+flat areas where signs sit so text can be typeset later.
+```
+
+Then ask the model for the boxes and run:
+
+```
+python3 scripts/text_overlay.py base.png items.json out.png
+```
+
+```json
+[{"text": "烧烤大排档", "box": [1420, 40, 420, 130], "color": "#FFFFFF"}]
+```
+
+### Small / distant signs
+
+`text_overlay.py` scales glyphs down automatically; 20–28 px is still crisp
+because the atlas is 1-bit. For very distant signs (below ~14 px) either omit
+the text or keep the sign blank — never generate fake glyphs.
+
+
+
 Image models cannot write Chinese or small Latin text properly — they have no
 glyph concept, they only paint pixels that look like a character, so signs turn
 into gibberish. This skill removes glyph generation from the equation: take each
