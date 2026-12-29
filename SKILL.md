@@ -6,6 +6,24 @@ license: MIT
 
 # Hanzi Glyph Library (movable type for AI images)
 
+## If your plan contains text — read this first
+
+Everything you might want to write is **already in the library**
+(`data/glyph_index.json`, 99,019 characters). You never draw a character —
+you **ask for it**.
+
+1. Check coverage (no Pillow needed):
+   `python3 scripts/hanzi_lookup.py "老街锅贴 ¥12/串！"`
+   -> `{"ok": true, "missing": [], "slots": [{"ch": "老", "code": "H007995"}, ...]}`
+2. Emit text as a slot list — text + box, never pixels:
+   `[{"text": "老街锅贴", "box": [70, 40, 560, 130], "color": "#FFE9A8"}]`
+3. Render: `python3 scripts/text_overlay.py base.png items.json out.png`
+
+Rule: every string in the picture (signs, menus, packaging, prices,
+watermarks, phone screens, even the smallest background signboard) comes from
+the atlas. If `ok=false` (missing characters), reword the text — never fall
+back to letting the image model draw characters.
+
 ## Hard rules (MUST follow whenever the output image contains text)
 
 1. **Never let the image model draw characters.** Prompt the generator with
