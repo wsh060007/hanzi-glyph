@@ -1,25 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-字模库 · 自动配字渲染器（text_overlay）
+字模库 · 就地换字渲染器（text_overlay）
+
+思路：不是往图上“贴一张文字贴纸”，而是把招牌/招牌上原来那块字
+「擦掉 → 按透视重排 → 跟现场光对色 → 跟景深同模糊」重印一遍。
+
 用法：
     python3 scripts/text_overlay.py 底图.png 文字清单.json 输出.png
 
-文字清单格式（AI 只需报“写什么、放哪”）：
+文字清单（JSON 数组）：
 [
-  {"text":"老字号牛肉面","box":[180,140,840,150],"color":"#FFE9A8",
-   "stroke":"#3A1C00","stroke_w":2,"bold":1,"rotate":0},
-  {"text":"牛肉面 15元/碗","box":[240,430,720,90],"color":"#FFFFFF"}
+  {
+    "text": "老街锅贴",
+    "quad": [[60,42],[560,18],[572,175],[52,196]],   // 招牌四角（左上、右上、右下、左下）
+    "color": "#FFE9A8",
+    "erase": true,            // 先擦掉原来画上去的字（就近取背景色）
+    "erase_pad": 8,           // 擦除范围向外多扩几像素
+    "blur": 0.8,              // 跟画面景深一致（远景招牌给 1.5~3）
+    "opacity": 0.95,          // 透明度
+    "shade": 1.0,             // 亮度系数（比现场暗就 0.8，亮就 1.1）
+    "stroke": "#3A1C00", "stroke_w": 2, "bold": 1,
+    "rotate": 0,              // 没有 quad 时用 box + rotate
+    "shadow": {"dx":2,"dy":4,"blur":6,"color":"#000000","alpha":110}
+  }
 ]
-字段：
-  text      必填，要写的字（全部字形取自字模库，缺字自动跳过）
-  box       [x, y, w, h] 文字区域，自动缩放并居中填满
-  color     文字颜色，默认 #FFFFFF
-  stroke    描边颜色（可选），stroke_w 描边宽度 px（可选，默认 0）
-  bold      加粗 0/1（可选）
-  rotate    逆时针旋转角度（可选）
-  quad      [[x1,y1],[x2,y2],[x3,y3],[x4,y4]] 四点透视（可选，优先于 box）
-  shadow    投影 {"dx":4,"dy":6,"blur":8,"color":"#000000","alpha":130}（可选）
+
+也可以用 box 代替 quad：[x, y, w, h]（正对镜头、无透视时）。
 """
 import sys
 import os
@@ -34,6 +41,8 @@ from hanzi_render import glyph, advance, measure
 
 
 def hex2rgb(h):
+    if isinstance(h, (tuple, list)):
+        return tuple(int(c) for c in h[:3])
     h = h.lstrip("#")
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
@@ -45,7 +54,7 @@ def text_width(text, size):
 
 
 def build_mask(text, size, bold=False):
-    """全部字形从字模库取（汉字/英文/标点都要）；缺字形的位置只留空白"""
+    """所有字形从字模库取（汉字 / 英文 / 标点 / 全角符号）"""
     ads = [advance(ch, size) for ch in text]
     pad = int(size * 0.3) + 6
     total = sum(ads)
@@ -67,32 +76,35 @@ def build_mask(text, size, bold=False):
 
 
 def make_stamp(text, size, color, stroke=None, stroke_w=0, bold=0,
-               shadow=None, angle=0):
+               shadow=None, angle=0, opacity=1.0, blur=0.0):
     mask = build_mask(text, size, bold=bool(bold))
     w, h = mask.size
     rgba = Image.new("RGBA", (w, h), (0, 0, 0, 0))
 
     if stroke_w > 0 and stroke:
-        outer = mask.filter(ImageFilter.MaxFilter(int(stroke_w) * 2 + 1))
-        rgba.paste(Image.new("RGBA", (w, h), hex2rgb(stroke) + (255,)), (0, 0), outer)
+        ring = mask.filter(ImageFilter.MaxFilter(int(stroke_w) * 2 + 1))
+        rgba.paste(Image.new("RGBA", (w, h), hex2rgb(stroke) + (255,)), (0, 0), ring)
     rgba.paste(Image.new("RGBA", (w, h), hex2rgb(color) + (255,)), (0, 0), mask)
 
     if shadow:
         sh = shadow if isinstance(shadow, dict) else {}
         dx, dy = int(sh.get("dx", 4)), int(sh.get("dy", 6))
-        blur = int(sh.get("blur", 8))
+        bl = int(sh.get("blur", 8))
         sc = hex2rgb(sh.get("color", "#000000"))
         sa = int(sh.get("alpha", 130))
-        sm = rgba.split()[3].filter(ImageFilter.GaussianBlur(blur))
-        sm = sm.point(lambda v: int(v * sa / 255))
+        sm = rgba.split()[3].filter(ImageFilter.GaussianBlur(bl)).point(lambda v: int(v * sa / 255))
         base = Image.new("RGBA", (w + abs(dx) * 2 + 8, h + abs(dy) * 2 + 8), (0, 0, 0, 0))
-        base.paste(Image.new("RGBA", (w, h), sc + (255,)),
-                   (abs(dx) + dx, abs(dy) + dy), sm)
+        base.paste(Image.new("RGBA", (w, h), sc + (255,)), (abs(dx) + dx, abs(dy) + dy), sm)
         base.paste(rgba, (abs(dx), abs(dy)), rgba)
         rgba = base
 
     if angle:
         rgba = rgba.rotate(angle, resample=Image.BICUBIC, expand=True)
+    if opacity < 1.0:
+        a = rgba.split()[3].point(lambda v: int(v * opacity))
+        rgba.putalpha(a)
+    if blur and blur > 0.05:
+        rgba = rgba.filter(ImageFilter.GaussianBlur(blur))
     return rgba
 
 
@@ -107,36 +119,91 @@ def find_coeffs(src_pts, dst_pts):
 
 def fit_size(text, bw, bh):
     w100 = text_width(text, 100.0)
-    s = min(bh * 0.80, bw * 100.0 / max(w100, 1))
-    return max(8.0, s)
+    return max(8.0, min(bh * 0.80, bw * 100.0 / max(w100, 1)))
+
+
+def region_mask(canvas, item, pad=0):
+    """生成区域蒙版（L）——quad 走多边形，box 走矩形；pad 向外扩张"""
+    W, H = canvas.size
+    m = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(m)
+    if item.get("quad"):
+        q = item["quad"]
+        d.polygon([tuple(p) for p in q], fill=255)
+    else:
+        x, y, w, h = item["box"]
+        d.rectangle([x, y, x + w, y + h], fill=255)
+    if pad > 0:
+        m = m.filter(ImageFilter.MaxFilter(pad * 2 + 1))
+    return m
+
+
+def erase_region(canvas, item):
+    """擦掉原字：用「大半径模糊后的周边像素」填回来，外圈羽化，不显硬边"""
+    W, H = canvas.size
+    mask = region_mask(canvas, item, pad=int(item.get("erase_pad", 8)))
+    if mask.getbbox() is None:
+        return
+    bbox = mask.getbbox()
+    rw, rh = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    rad = max(12, min(60, int(max(rw, rh) * 0.45)))
+    # 只模糊 bbox 周边一块，省时间
+    pad = rad + 4
+    x0, y0 = max(0, bbox[0] - pad), max(0, bbox[1] - pad)
+    x1, y1 = min(W, bbox[2] + pad), min(H, bbox[3] + pad)
+    sub = canvas.crop((x0, y0, x1, y1))
+    blur = sub.filter(ImageFilter.GaussianBlur(rad))
+    # 轻微颗粒，避免一块死平
+    arr = np.asarray(blur).astype(np.float32)
+    rng = np.random.default_rng(7)
+    arr += rng.normal(0, float(item.get("erase_noise", 3.0)), arr.shape)
+    blur = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+    sub_mask = mask.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(max(1.5, rad * 0.12)))
+    canvas.paste(blur, (x0, y0), sub_mask)
+
+
+def light_adjust(color, shade):
+    r, g, b = color
+    k = float(shade)
+    return tuple(int(max(0, min(255, c * k))) for c in (r, g, b))
 
 
 def paste_item(canvas, item):
     text = item.get("text", "")
     if not text:
         return
-    color = item.get("color", "#FFFFFF")
+    if item.get("erase"):
+        erase_region(canvas, item)
+
+    color = light_adjust(hex2rgb(item.get("color", "#FFFFFF")), item.get("shade", 1.0))
     stroke = item.get("stroke")
+    if stroke:
+        stroke = "#%02X%02X%02X" % light_adjust(hex2rgb(stroke), item.get("shade", 1.0))
     stroke_w = int(item.get("stroke_w", 0))
     bold = int(item.get("bold", 0))
     angle = float(item.get("rotate", 0))
     shadow = item.get("shadow")
+    opacity = float(item.get("opacity", 1.0))
+    blur = float(item.get("blur", 0.0))
 
     if item.get("quad"):
-        quad = item["quad"]
-        xs = [p[0] for p in quad]
-        ys = [p[1] for p in quad]
-        size = fit_size(text, max(xs) - min(xs), max(ys) - min(ys))
-        stamp = make_stamp(text, size, color, stroke, stroke_w, bold, shadow, 0)
+        q = item["quad"]
+        xs = [p[0] for p in q]
+        ys = [p[1] for p in q]
+        bw, bh = max(xs) - min(xs), max(ys) - min(ys)
+        size = fit_size(text, bw, bh)
+        stamp = make_stamp(text, size, color, stroke, stroke_w, bold, shadow, 0, opacity, 0)
         sw, sh = stamp.size
-        coeffs = find_coeffs([(0, 0), (sw, 0), (sw, sh), (0, sh)], quad)
+        coeffs = find_coeffs([(0, 0), (sw, 0), (sw, sh), (0, sh)], q)
         layer = stamp.transform(canvas.size, Image.PERSPECTIVE, tuple(coeffs), Image.BICUBIC)
+        if blur > 0.05:
+            layer = layer.filter(ImageFilter.GaussianBlur(blur))
         canvas.paste(layer, (0, 0), layer)
         return
 
     x, y, bw, bh = item["box"]
     size = fit_size(text, bw, bh)
-    stamp = make_stamp(text, size, color, stroke, stroke_w, bold, shadow, angle)
+    stamp = make_stamp(text, size, color, stroke, stroke_w, bold, shadow, angle, opacity, blur)
     sw, sh = stamp.size
     canvas.paste(stamp, (int(x + bw / 2 - sw / 2), int(y + bh / 2 - sh / 2)), stamp)
 
