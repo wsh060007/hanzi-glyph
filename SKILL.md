@@ -24,6 +24,33 @@ watermarks, phone screens, even the smallest background signboard) comes from
 the atlas. If `ok=false` (missing characters), reword the text — never fall
 back to letting the image model draw characters.
 
+## In-place replacement (NOT a sticker on top)
+
+Text must look like it was printed on that sign, not pasted over the picture.
+Use `quad` (the four corners of the sign in perspective) and `erase: true`:
+
+```json
+[{
+  "text": "老街锅贴",
+  "quad": [[60,42],[560,18],[572,175],[52,196]],
+  "color": "#FFE9A8", "bold": 1,
+  "erase": true, "erase_pad": 8,
+  "blur": 0.8, "opacity": 0.95, "shade": 1.0
+}]
+```
+
+- `erase: true` — wipes the characters that the image model painted, filling with
+  the surrounding colour (feathered, with light grain). Without it you get a sticker.
+- `quad` — four corners (TL, TR, BR, BL) of the sign face; the text is
+  perspective-warped to sit exactly in that plane.
+- `blur` — match the depth of field: 0.4–1 for foreground, 1.5–3 for mid/far signs.
+- `shade` — brightness factor: 0.75–0.9 for dim corners, 1.05–1.2 for spotlit signs.
+- `opacity` — 0.9–0.97 usually reads more natural than 1.0.
+- Big signs: `bold: 1`; small distant signs: keep `bold: 0`, `stroke_w: 0`.
+
+Workflow: prompt the image model for a **blank** sign -> get the four corners ->
+typeset with `quad` + `erase` + `blur` + `shade`.
+
 ## Hard rules (MUST follow whenever the output image contains text)
 
 1. **Never let the image model draw characters.** Prompt the generator with
